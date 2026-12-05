@@ -1107,7 +1107,7 @@ export class Game {
     // 两块都继承挥刀方向的推力：法线负责分开，切线负责顺着刀锋飞出去。
     const alongWorldX = cos * cut.tx - sin * cut.ty;
     const alongWorldY = sin * cut.tx + cos * cut.ty;
-    const along = rand(35, 70) * clamp(source.r / 45, 0.7, 1.3) * clamp(cut.speed / 1200, 0.4, 1.6);
+    const along = rand(70, 130) * clamp(source.r / 45, 0.75, 1.35) * clamp(cut.speed / 1000, 0.5, 2);
     vx += alongWorldX * along;
     vy += alongWorldY * along - rand(0, 5);
 
