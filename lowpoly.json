@@ -1,0 +1,17 @@
+{
+  "$schema": "https://fzcpp.github.io/lowpoly-game/lowpoly.schema.json",
+  "id": "fruit-ninja",
+  "title": "水果忍者",
+  "subtitle": "FRUIT NINJA · 一刀两断",
+  "description": "按住鼠标或手指划过屏幕，把飞起的水果一刀两断。经典三条命、街机 60 秒、禅意 90 秒，连斩、会心与特殊香蕉等你收下。",
+  "tags": ["切水果", "街机", "连斩", "单人"],
+  "status": "playable",
+  "entry": "index.html",
+  "cover": "cover.svg",
+  "accent": "#ff5a6e",
+  "featured": true,
+  "order": 30,
+  "players": "1 人",
+  "genre": "切水果",
+  "repo": "https://github.com/Fzcpp/fruit-ninja"
+}

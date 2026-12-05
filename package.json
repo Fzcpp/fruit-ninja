@@ -1,0 +1,17 @@
+{
+  "name": "fruit-ninja-lowpoly",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "水果忍者复刻版：原生 Canvas 2D 低多边形切水果游戏。",
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --format=esm --target=es2020 --outfile=dist/game.js",
+    "typecheck": "tsc --noEmit",
+    "stage": "node tools/stage-site.mjs",
+    "check": "npm run typecheck && npm run build && npm run stage"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "^5.6.0"
+  }
+}
