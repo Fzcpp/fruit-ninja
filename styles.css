@@ -582,6 +582,14 @@ body.is-slicing #stage { cursor: none; }
   font-size: 10px;
 }
 
+.career-line {
+  margin: 10px 0 0;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: .08em;
+}
+
 .start-foot {
   display: flex;
   flex-wrap: wrap;
@@ -742,6 +750,14 @@ body.is-slicing #stage { cursor: none; }
   font-size: 10px;
 }
 .result-best b { color: var(--muted); font-weight: 700; }
+
+.rank-line {
+  margin: 6px 0 0;
+  color: var(--gold);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: .08em;
+}
 
 .result-grid {
   display: grid;

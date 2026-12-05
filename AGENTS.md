@@ -45,7 +45,10 @@ python -m http.server 8765 --directory site --bind 127.0.0.1
 - 连斩按**同一次按下-抬起**统计，3 个及以上在抬手时加分：`个数 × 10 × 双倍倍率`；切到炸弹会清空本次连斩。
 - 特殊香蕉：冰冻 5.5 秒（水果物理 ×0.34，计时器照常走）、双倍 8 秒、狂热 4.5 秒（生成间隔 0.15 秒）。
 - 水果从屏幕下方抛物线抛起，落出屏幕算漏掉；经典模式漏水果扣命，街机/禅意只记统计。
-- 最高分按模式存在 `localStorage` 的 `fruit-ninja:bests:v1`；静音键 `fruit-ninja:muted:v1`；模式记忆 `fruit-ninja:mode:v1`。
+- 排行榜按模式保留前 5：`fruit-ninja:scores:v2`（`{score, at}` 数组），生涯统计 `fruit-ninja:career:v1`，静音键 `fruit-ninja:muted:v1`，模式记忆 `fruit-ninja:mode:v1`。旧 `fruit-ninja:bests:v1` 只读迁移，不再写入。
+- 结算时更新前 5 与生涯统计；`GameResult.rank` 是本局名次（0 = 未上榜），UI 用它显示「第 N 名」。`newBest` 只在 rank === 1 且分数 > 0 时成立。
+- 尊重 `prefers-reduced-motion`：main 调 `Game.setReducedMotion`，进而让背景停止尘埃/落叶、Effects 减少粒子。不要在 Game 里直接读 `matchMedia`。
+- 切果声按 `FRUIT_PITCH` 变调，`AudioEngine.playSlice` 在 140ms 内最多放行 5 个并发声；果块二次切用更高音高、更低强度。
 - 切片视觉：整果按**实际刀线**（可偏心）用半平面裁切精灵；果块保留累积切面，可以继续切。每颗水果最多 4 刀 / 16 块，单块面积低于整果轮廓的 1.2% 就停止；活动果块上限 56。不要改回“固定中心切两半”。
 - 果块用 `PieceEntity`：`poly` 是 sprite 局部归一化轮廓，`centroid` 决定物理/碰撞中心，`cuts` 是累积的半平面切面。切面同时用于绘制和下一次裁切，改签名必须同步 `drawPiece` 与 `splitSource`。
 - 果块物理按重心算；切开瞬间新块的世界位置 = 原精灵中心 + R(rot)·(新重心偏移)，速度要补 `ω × 杠杆`，否则会瞬移。

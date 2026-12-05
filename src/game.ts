@@ -15,9 +15,11 @@ import {
 } from './fruits';
 import type {
   BuffSnapshot,
+  CareerStats,
   CutPlane,
   FruitDef,
   FruitEntity,
+  FruitId,
   GameResult,
   GameStats,
   HudSnapshot,
@@ -57,19 +59,67 @@ const MODE_CONFIG: Record<ModeId, ModeConfig> = {
   zen: { duration: 90, lives: 0 },
 };
 
-const BEST_KEY = 'fruit-ninja:bests:v1';
+const LEGACY_BEST_KEY = 'fruit-ninja:bests:v1';
+const SCORES_KEY = 'fruit-ninja:scores:v2';
+const CAREER_KEY = 'fruit-ninja:career:v1';
+const TOP_COUNT = 5;
+const MODES: ModeId[] = ['classic', 'arcade', 'zen'];
+const FRUIT_PITCH: Record<FruitId, number> = {
+  watermelon: 0.82,
+  orange: 1.05,
+  apple: 1.15,
+  kiwi: 0.95,
+  strawberry: 1.25,
+  pineapple: 0.9,
+  dragonfruit: 1.1,
+  pear: 1.18,
+  lemon: 1.3,
+};
 const MAX_PIECE_CUTS = 4;
 const MAX_PIECES = 56;
 /** 每一块至少要保留整果轮廓面积的这个比例，避免切出细到看不见的碎屑。 */
 const MIN_PIECE_AREA_RATIO = 0.012;
 
-function loadBests(): Record<ModeId, number> {
-  const stored = readStorage<Partial<Record<ModeId, number>>>(BEST_KEY, {});
-  const clean = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
+interface ScoreEntry {
+  score: number;
+  at: number;
+}
+
+function cleanInt(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+function loadScores(): Record<ModeId, ScoreEntry[]> {
+  const stored = readStorage<Partial<Record<ModeId, ScoreEntry[]>>>(SCORES_KEY, {});
+  const legacy = readStorage<Partial<Record<ModeId, number>>>(LEGACY_BEST_KEY, {});
+  const result = {} as Record<ModeId, ScoreEntry[]>;
+  for (const mode of MODES) {
+    const list = stored[mode];
+    if (Array.isArray(list)) {
+      result[mode] = list
+        .map((entry): ScoreEntry | null => {
+          const score = cleanInt(entry?.score);
+          const at = typeof entry?.at === 'number' && Number.isFinite(entry.at) ? entry.at : 0;
+          return score > 0 ? { score, at } : null;
+        })
+        .filter((entry): entry is ScoreEntry => entry !== null)
+        .sort((a, b) => b.score - a.score || a.at - b.at)
+        .slice(0, TOP_COUNT);
+    } else {
+      const oldBest = cleanInt(legacy[mode]);
+      result[mode] = oldBest > 0 ? [{ score: oldBest, at: 0 }] : [];
+    }
+  }
+  return result;
+}
+
+function loadCareer(): CareerStats {
+  const stored = readStorage<Partial<CareerStats>>(CAREER_KEY, {});
   return {
-    classic: clean(stored.classic),
-    arcade: clean(stored.arcade),
-    zen: clean(stored.zen),
+    games: cleanInt(stored.games),
+    cuts: cleanInt(stored.cuts),
+    bombs: cleanInt(stored.bombs),
+    bestCombo: cleanInt(stored.bestCombo),
   };
 }
 
@@ -353,7 +403,8 @@ export class Game {
   private timeLeft: number | null = null;
   private elapsed = 0;
   private stats: GameStats = { cut: 0, maxCombo: 0, misses: 0, bombs: 0 };
-  private bests: Record<ModeId, number> = loadBests();
+  private scores: Record<ModeId, ScoreEntry[]> = loadScores();
+  private career: CareerStats = loadCareer();
 
   private spawnTimer = 0;
   private attractTimer = 0;
@@ -371,6 +422,7 @@ export class Game {
   private strokeGuards: StrokeGuard[] = [];
   private lastPointer = { x: 0, y: 0, has: false };
   private lastWhoosh = 0;
+  private reducedMotion = false;
 
   constructor(canvas: HTMLCanvasElement, audio: AudioEngine, events: GameEvents) {
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -419,6 +471,7 @@ export class Game {
     }
 
     this.background.resize(width, height, this.dpr);
+    this.effects.setDpr(this.dpr);
     this.effects.clearSplats();
     this.blade.reset();
   }
@@ -452,6 +505,12 @@ export class Game {
     this.blade.reset();
     this.setPhase('ready');
     this.audio.playCountdown(false);
+  }
+
+  setReducedMotion(value: boolean): void {
+    this.reducedMotion = value;
+    this.background.setReducedMotion(value);
+    this.effects.setReducedMotion(value);
   }
 
   pause(): void {
@@ -503,8 +562,21 @@ export class Game {
     return this.mode;
   }
 
+  /** 每个模式的最高分，供 HUD 和卡片使用。 */
   getBests(): Record<ModeId, number> {
-    return { ...this.bests };
+    return {
+      classic: this.scores.classic[0]?.score ?? 0,
+      arcade: this.scores.arcade[0]?.score ?? 0,
+      zen: this.scores.zen[0]?.score ?? 0,
+    };
+  }
+
+  getScores(mode: ModeId): number[] {
+    return this.scores[mode].map((entry) => entry.score);
+  }
+
+  getCareer(): CareerStats {
+    return { ...this.career };
   }
 
   getHud(): HudSnapshot {
@@ -516,7 +588,7 @@ export class Game {
     return {
       mode: this.mode,
       score: this.score,
-      best: Math.max(this.bests[this.mode], this.score),
+      best: Math.max(this.getBests()[this.mode], this.score),
       lives: this.lives,
       maxLives: this.maxLives,
       timeLeft: this.timeLeft == null ? null : Math.max(0, this.timeLeft),
@@ -897,7 +969,7 @@ export class Game {
       subParts.join(' · '),
     );
     this.effects.sliceBurst(fruit.x, fruit.y, fruit.r, fruit.def, segment.angle, clamp(fruit.r / 38, 0.7, 1.4));
-    this.audio.playSlice(clamp(fruit.r / 48, 0.25, 1));
+    this.audio.playSlice(clamp(fruit.r / 48, 0.25, 1), FRUIT_PITCH[fruit.def.id]);
     if (critical) this.audio.playCritical();
 
     return pieces;
@@ -954,7 +1026,7 @@ export class Game {
       0.2,
       1.5,
     );
-    this.audio.playSlice(0.18);
+    this.audio.playSlice(0.18, 1.3);
   }
 
   private splitSource(
@@ -1163,22 +1235,37 @@ export class Game {
     this.freezeTimer = 0;
     this.doubleTimer = 0;
     this.frenzyTimer = 0;
-    const previous = this.bests[this.mode];
-    const newBest = this.score > previous && this.score > 0;
-    if (newBest) {
-      this.bests[this.mode] = this.score;
-      writeStorage(BEST_KEY, this.bests);
+    const previousBest = this.getBests()[this.mode];
+    let rank = 0;
+    if (this.score > 0) {
+      const entry: ScoreEntry = { score: this.score, at: Date.now() };
+      const list = [...this.scores[this.mode], entry]
+        .sort((a, b) => b.score - a.score || a.at - b.at)
+        .slice(0, TOP_COUNT);
+      const index = list.indexOf(entry);
+      rank = index >= 0 ? index + 1 : 0;
+      this.scores[this.mode] = list;
     }
+    const newBest = rank === 1 && this.score > 0;
+
+    this.career.games += 1;
+    this.career.cuts += this.stats.cut;
+    this.career.bombs += this.stats.bombs;
+    this.career.bestCombo = Math.max(this.career.bestCombo, this.stats.maxCombo);
+    writeStorage(SCORES_KEY, this.scores);
+    writeStorage(CAREER_KEY, this.career);
+
     this.phase = 'over';
     this.blade.reset();
     this.audio.playGameOver();
     this.events.onGameOver({
       mode: this.mode,
       score: this.score,
-      best: Math.max(previous, this.score),
+      best: Math.max(previousBest, this.score),
       newBest,
       reason,
       stats: { ...this.stats },
+      rank,
     });
     this.events.onPhase(this.phase, this.mode);
   }
@@ -1447,6 +1534,12 @@ export class Game {
       })),
       guards: this.strokeGuards.length,
       stats: { ...this.stats },
+      career: this.getCareer(),
+      scores: {
+        classic: this.getScores('classic'),
+        arcade: this.getScores('arcade'),
+        zen: this.getScores('zen'),
+      },
       freeze: this.freezeTimer,
       double: this.doubleTimer,
       frenzy: this.frenzyTimer,

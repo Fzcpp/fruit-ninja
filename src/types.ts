@@ -125,6 +125,15 @@ export interface GameResult {
   newBest: boolean;
   reason: 'lives' | 'bomb' | 'time' | 'quit';
   stats: GameStats;
+  /** 本局在该模式前 5 里的名次，1–5；未上榜为 0。 */
+  rank: number;
+}
+
+export interface CareerStats {
+  games: number;
+  cuts: number;
+  bombs: number;
+  bestCombo: number;
 }
 
 export interface PointerSample {

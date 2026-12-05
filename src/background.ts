@@ -33,6 +33,11 @@ export class DojoBackground {
   private motes: Mote[] = [];
   private leaves: Leaf[] = [];
   private time = 0;
+  private reducedMotion = false;
+
+  setReducedMotion(value: boolean): void {
+    this.reducedMotion = value;
+  }
   private lanterns: Array<[number, number, number]> = [];
 
   resize(width: number, height: number, dpr: number): void {
@@ -48,6 +53,7 @@ export class DojoBackground {
   }
 
   update(dt: number): void {
+    if (this.reducedMotion) return;
     this.time += dt;
     const { width, height } = this;
 

@@ -7,7 +7,7 @@
 <title>水果忍者 · FRUIT NINJA LOWPOLY</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%232f9b52'/%3E%3Ccircle cx='32' cy='32' r='24' fill='%23ff5a6e'/%3E%3Ccircle cx='24' cy='26' r='2.6' fill='%232a1714'/%3E%3Ccircle cx='40' cy='34' r='2.6' fill='%232a1714'/%3E%3Ccircle cx='30' cy='43' r='2.6' fill='%232a1714'/%3E%3C/svg%3E">
 <meta name="description" content="水果忍者复刻版：低多边形切水果。按住鼠标或手指划过水果，连斩得分，躲开炸弹。经典、街机、禅意三种模式。">
-<link rel="stylesheet" href="styles.css?v=2">
+<link rel="stylesheet" href="styles.css?v=3">
 </head>
 <body>
 
@@ -113,6 +113,7 @@
         <li><span class="ctrl-icon">斬</span>一刀切中 3 个以上触发连斩</li>
         <li><span class="ctrl-icon">✹</span>炸弹会终结经典模式</li>
       </ul>
+      <p class="career-line" id="career-line">生涯 0 斩 · 0 局 · 最高连斩 0</p>
 
       <footer class="start-foot">
         <button class="link-btn" id="start-sound" type="button" aria-pressed="true">音效：开</button>
@@ -154,6 +155,7 @@
         <em class="record-badge" id="record-badge" hidden>新纪录</em>
       </div>
       <p class="result-best">历史最高 <b id="final-best">0</b></p>
+      <p class="rank-line" id="rank-line" hidden></p>
 
       <div class="result-grid">
         <div><span>斩获水果</span><b id="stat-cut">0</b></div>
@@ -171,6 +173,6 @@
   </section>
 </div>
 
-<script type="module" src="game.js?v=6"></script>
+<script type="module" src="game.js?v=7"></script>
 </body>
 </html>

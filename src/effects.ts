@@ -2,6 +2,7 @@ import type { FruitDef, SpecialId } from './types';
 import {
   TAU,
   clamp,
+  createCanvas,
   easeOutCubic,
   rand,
   withAlpha,
@@ -42,6 +43,8 @@ interface Splat {
   color: string;
   blobs: Blob[];
   highlights: Array<[number, number, number]>;
+  art: HTMLCanvasElement;
+  artSize: number;
 }
 
 interface Popup {
@@ -106,6 +109,8 @@ function makeSplat(x: number, y: number, radius: number, color: string): Splat {
     color,
     blobs,
     highlights,
+    art: document.createElement('canvas'),
+    artSize: 0,
   };
 }
 
@@ -124,6 +129,50 @@ export class Effects {
   private flashDecay = 2;
   private readonly maxParticles = 420;
   private readonly maxSplats = 26;
+  private dpr = 1;
+  private reducedMotion = false;
+
+  setDpr(dpr: number): void {
+    this.dpr = clamp(dpr, 1, 1.5);
+  }
+
+  setReducedMotion(value: boolean): void {
+    this.reducedMotion = value;
+  }
+
+  /** 污渍形状不再变化；生成时烘焙，之后每帧只 drawImage。 */
+  private bakeSplat(splat: Splat): void {
+    const radius = Math.max(8, splat.blobs[0]?.r / 0.62 || 8);
+    const logicalSize = Math.ceil(radius * 2.8);
+    const scale = this.dpr;
+    const [canvas, ctx] = createCanvas(logicalSize * scale, logicalSize * scale);
+    ctx.setTransform(scale, 0, 0, scale, canvas.width / 2, canvas.height / 2);
+    ctx.rotate(splat.angle);
+
+    ctx.globalAlpha = 0.42;
+    ctx.fillStyle = splat.color;
+    for (const blob of splat.blobs) {
+      ctx.beginPath();
+      blob.points.forEach(([x, y], index) => {
+        if (index === 0) ctx.moveTo(blob.x + x, blob.y + y);
+        else ctx.lineTo(blob.x + x, blob.y + y);
+      });
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.globalAlpha = 0.21;
+    ctx.fillStyle = withAlpha('#ffffff', 0.8);
+    for (const [x, y, size] of splat.highlights) {
+      ctx.beginPath();
+      ctx.arc(x, y, size, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    splat.art = canvas;
+    splat.artSize = logicalSize;
+  }
 
   clearSplats(): void {
     this.splats = [];
@@ -182,10 +231,11 @@ export class Effects {
   }
 
   addSplat(x: number, y: number, radius: number, color: string, life = 11): void {
-    this.splats.push(makeSplat(x, y, radius, color));
-    if (this.splats.length > this.maxSplats) this.splats.shift();
-    const splat = this.splats[this.splats.length - 1];
+    const splat = makeSplat(x, y, radius, color);
     splat.life = life;
+    this.bakeSplat(splat);
+    this.splats.push(splat);
+    if (this.splats.length > this.maxSplats) this.splats.shift();
   }
 
   addPopup(x: number, y: number, text: string, color: string, size = 22, sub = '', life = 1.1): void {
@@ -206,7 +256,7 @@ export class Effects {
 
   sliceBurst(x: number, y: number, radius: number, def: FruitDef, cutAngle: number, power = 1): void {
     const normal = cutAngle + Math.PI / 2;
-    const count = Math.round(12 * power);
+    const count = this.reducedMotion ? Math.max(3, Math.round(4 * power)) : Math.round(12 * power);
     for (let i = 0; i < count; i += 1) {
       const angle = normal + rand(-0.85, 0.85) + (i % 2 === 0 ? 0 : Math.PI);
       const speed = rand(60, 250) * power;
@@ -224,7 +274,7 @@ export class Effects {
       });
     }
 
-    const rindCount = Math.max(1, Math.round((radius / 10) * power));
+    const rindCount = this.reducedMotion ? 1 : Math.max(1, Math.round((radius / 10) * power));
     for (let i = 0; i < rindCount; i += 1) {
       const angle = rand(0, TAU);
       this.addParticle({
@@ -255,12 +305,13 @@ export class Effects {
   }
 
   bananaBurst(x: number, y: number, radius: number, special: SpecialId): void {
+    const burstCount = this.reducedMotion ? 8 : 22;
     const palette = special === 'freeze'
       ? ['#bff7ff', '#6ce8ff', '#ffffff']
       : special === 'double'
         ? ['#ffe9a8', '#ffcf5c', '#fff6d9']
         : ['#e0c2ff', '#b78cff', '#ffcf5c'];
-    for (let i = 0; i < 22; i += 1) {
+    for (let i = 0; i < burstCount; i += 1) {
       const angle = rand(0, TAU);
       const speed = rand(60, 250);
       this.addParticle({
@@ -346,7 +397,8 @@ export class Effects {
 
   frenzyBurst(width: number, height: number): void {
     this.flash('#d3b5ff', 0.14, 3);
-    for (let i = 0; i < 22; i += 1) {
+    const burstCount = this.reducedMotion ? 8 : 22;
+    for (let i = 0; i < burstCount; i += 1) {
       this.addParticle({
         type: 'confetti',
         x: rand(0, width),
@@ -365,35 +417,19 @@ export class Effects {
   }
 
   drawSplats(ctx: CanvasRenderingContext2D): void {
+    let hasDrawn = false;
     for (const splat of this.splats) {
       const fadeStart = splat.life * 0.55;
       const alpha = splat.age < fadeStart
-        ? 0.42
-        : 0.42 * (1 - (splat.age - fadeStart) / (splat.life - fadeStart));
-      if (alpha <= 0) continue;
-      ctx.save();
-      ctx.translate(splat.x, splat.y);
-      ctx.rotate(splat.angle);
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = splat.color;
-      for (const blob of splat.blobs) {
-        ctx.beginPath();
-        blob.points.forEach(([x, y], index) => {
-          if (index === 0) ctx.moveTo(blob.x + x, blob.y + y);
-          else ctx.lineTo(blob.x + x, blob.y + y);
-        });
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.globalAlpha = alpha * 0.5;
-      ctx.fillStyle = withAlpha('#ffffff', 0.8);
-      for (const [x, y, size] of splat.highlights) {
-        ctx.beginPath();
-        ctx.arc(x, y, size, 0, TAU);
-        ctx.fill();
-      }
-      ctx.restore();
+        ? 1
+        : 1 - (splat.age - fadeStart) / (splat.life - fadeStart);
+      if (alpha <= 0 || splat.artSize <= 0) continue;
+      const half = splat.artSize / 2;
+      ctx.globalAlpha = clamp(alpha, 0, 1);
+      ctx.drawImage(splat.art, splat.x - half, splat.y - half, splat.artSize, splat.artSize);
+      hasDrawn = true;
     }
+    if (hasDrawn) ctx.globalAlpha = 1;
   }
 
   draw(ctx: CanvasRenderingContext2D): void {

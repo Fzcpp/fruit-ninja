@@ -16,6 +16,7 @@ export class AudioEngine {
   private muted: boolean;
   private ambientStarted = false;
   private kotoTimer = 2.4;
+  private sliceTimes: number[] = [];
 
   constructor(muted: boolean) {
     this.muted = muted;
@@ -122,13 +123,19 @@ export class AudioEngine {
     source.stop(now + 0.28);
   }
 
-  playSlice(intensity = 0.5): void {
+  playSlice(intensity = 0.5, pitch = 1): void {
     if (!this.ctx) return;
+    // 连斩时最多 5 个切果声同时发声，避免糊成一团。
+    const realNow = performance.now();
+    this.sliceTimes = this.sliceTimes.filter((time) => realNow - time < 140);
+    if (this.sliceTimes.length >= 5) return;
+    this.sliceTimes.push(realNow);
+
     const now = this.ctx.currentTime;
-    const base = rand(180, 250) + intensity * 60;
+    const base = (rand(180, 250) + intensity * 60) * pitch;
     this.tone(base, base * 0.42, 0.14, 'triangle', 0.13, now);
     this.noiseBurst(0.11, 0.12, 'highpass', 780, 2500, 0.8, now);
-    this.tone(1450 + rand(0, 500), 620, 0.08, 'sine', 0.055, now + 0.005);
+    this.tone(1450 * pitch + rand(0, 500), 620 * pitch, 0.08, 'sine', 0.055, now + 0.005);
   }
 
   playCritical(): void {

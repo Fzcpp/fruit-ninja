@@ -56,6 +56,8 @@ const recordBadge = $<HTMLElement>('record-badge');
 const statCut = $<HTMLElement>('stat-cut');
 const statCombo = $<HTMLElement>('stat-combo');
 const statMiss = $<HTMLElement>('stat-miss');
+const careerLine = $<HTMLElement>('career-line');
+const rankLine = $<HTMLElement>('rank-line');
 const exitButtons = [
   $<HTMLButtonElement>('exit-btn'),
   $<HTMLButtonElement>('pause-exit'),
@@ -116,6 +118,11 @@ function updateBestLabels(): void {
     const mode = element.dataset.best as ModeId;
     element.textContent = formatScore(bests[mode] ?? 0);
   });
+}
+
+function updateCareerLabels(): void {
+  const career = game.getCareer();
+  careerLine.textContent = `生涯 ${formatScore(career.cuts)} 斩 · ${formatScore(career.games)} 局 · 最高连斩 ${formatScore(career.bestCombo)}`;
 }
 
 function applyMuteUi(): void {
@@ -181,6 +188,7 @@ function onPhase(phase: Phase): void {
   if (phase === 'menu') {
     setScreens('start');
     updateBestLabels();
+    updateCareerLabels();
     if (allowMenuFocus && document.hasFocus()) {
       window.requestAnimationFrame(() => startBtn.focus({ preventScroll: true }));
     }
@@ -230,10 +238,13 @@ function onGameOver(result: GameResult): void {
   finalScore.textContent = formatScore(result.score);
   finalBest.textContent = formatScore(result.best);
   recordBadge.hidden = !result.newBest;
+  rankLine.hidden = result.rank <= 0;
+  if (result.rank > 0) rankLine.textContent = `本局进入前 5 · 第 ${result.rank} 名`;
   statCut.textContent = formatScore(result.stats.cut);
   statCombo.textContent = formatScore(result.stats.maxCombo);
   statMiss.textContent = `${formatScore(result.stats.misses)} / ${formatScore(result.stats.bombs)}`;
   updateBestLabels();
+  updateCareerLabels();
 }
 
 function onCombo(count: number, bonus: number): void {
@@ -549,6 +560,10 @@ if (footDot) footDot.hidden = !embedded;
 applyMuteUi();
 setSelectedMode(selectedMode, true);
 updateBestLabels();
+updateCareerLabels();
+const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+game.setReducedMotion(motionQuery.matches);
+motionQuery.addEventListener?.('change', (event) => game.setReducedMotion(event.matches));
 scheduleResize();
 game.toMenu();
 allowMenuFocus = true;
@@ -597,4 +612,10 @@ if (embedded) {
   expire: () => game.debugExpire(),
   finish: () => game.debugFinish(),
   bests: () => game.getBests(),
+  scores: () => ({
+    classic: game.getScores('classic'),
+    arcade: game.getScores('arcade'),
+    zen: game.getScores('zen'),
+  }),
+  career: () => game.getCareer(),
 };
