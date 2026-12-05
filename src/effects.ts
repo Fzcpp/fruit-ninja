@@ -224,7 +224,7 @@ export class Effects {
       });
     }
 
-    const rindCount = Math.max(2, Math.round(radius / 9));
+    const rindCount = Math.max(1, Math.round((radius / 10) * power));
     for (let i = 0; i < rindCount; i += 1) {
       const angle = rand(0, TAU);
       this.addParticle({
@@ -243,8 +243,15 @@ export class Effects {
       });
     }
 
-    this.addSplat(x, y, radius * rand(1.35, 2.1), def.colors.juice);
-    this.addRing(x, y, radius * 0.35, radius * 1.55, withAlpha('#ffffff', 0.7), 0.24, 2);
+    // 整果第一刀 power 较大；继续切小块时把污渍、果皮和冲击环都收小，避免满屏粉色。
+    this.addSplat(
+      x,
+      y,
+      radius * (0.75 + power * 0.55) * rand(1, 1.35),
+      def.colors.juice,
+      power < 0.6 ? 6 : 11,
+    );
+    this.addRing(x, y, radius * 0.35, radius * (1.2 + power * 0.25), withAlpha('#ffffff', 0.7), 0.24, 2);
   }
 
   bananaBurst(x: number, y: number, radius: number, special: SpecialId): void {

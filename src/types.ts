@@ -57,8 +57,19 @@ export interface FruitEntity {
   fuse: number;
 }
 
-export interface HalfEntity {
+/**
+ * 果肉块的切割约束：sprite 局部坐标里保留 n·p <= d 的一侧。
+ * 同一次切割产生两块，法线方向相反。
+ */
+export interface CutPlane {
+  nx: number;
+  ny: number;
+  d: number;
+}
+
+export interface PieceEntity {
   def: FruitDef;
+  /** 世界坐标里的重心，也是物理与碰撞中心。 */
   x: number;
   y: number;
   vx: number;
@@ -67,11 +78,17 @@ export interface HalfEntity {
   r: number;
   rot: number;
   vr: number;
-  cutAngle: number;
-  side: 1 | -1;
   depth: number;
   age: number;
   life: number;
+  /** sprite 局部坐标（以基础半径为 1）的多边形轮廓。 */
+  poly: Array<[number, number]>;
+  /** 重心在 sprite 局部坐标里的位置（以基础半径为 1）。 */
+  centroid: [number, number];
+  /** 以重心为圆心的碰撞半径（像素）。 */
+  boundR: number;
+  /** 所有切面，sprite 局部坐标。 */
+  cuts: CutPlane[];
 }
 
 export interface BuffSnapshot {

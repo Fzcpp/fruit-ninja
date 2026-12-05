@@ -6,7 +6,7 @@ import {
   FRUIT_DEFS,
   SPECIAL_COLORS,
   SPRITE_DRAW,
-  drawCutFace,
+  drawCutFaceBand,
   getBananaArt,
   getBombArt,
   getFruitArt,
@@ -15,14 +15,15 @@ import {
 } from './fruits';
 import type {
   BuffSnapshot,
+  CutPlane,
   FruitDef,
   FruitEntity,
   GameResult,
   GameStats,
-  HalfEntity,
   HudSnapshot,
   ModeId,
   Phase,
+  PieceEntity,
   SpecialId,
 } from './types';
 import {
@@ -56,6 +57,10 @@ const MODE_CONFIG: Record<ModeId, ModeConfig> = {
 };
 
 const BEST_KEY = 'fruit-ninja:bests:v1';
+const MAX_PIECE_CUTS = 4;
+const MAX_PIECES = 72;
+/** 每一块至少要保留整果轮廓面积的这个比例，避免切出细到看不见的碎屑。 */
+const MIN_PIECE_AREA_RATIO = 0.012;
 
 function loadBests(): Record<ModeId, number> {
   const stored = readStorage<Partial<Record<ModeId, number>>>(BEST_KEY, {});
@@ -64,6 +69,182 @@ function loadBests(): Record<ModeId, number> {
     classic: clean(stored.classic),
     arcade: clean(stored.arcade),
     zen: clean(stored.zen),
+  };
+}
+
+interface SliceSource {
+  def: FruitDef;
+  r: number;
+  rot: number;
+  vx: number;
+  vy: number;
+  vr: number;
+  gravity: number;
+  depth: number;
+  centroid: [number, number];
+  cuts: CutPlane[];
+  poly: Array<[number, number]>;
+  spriteX: number;
+  spriteY: number;
+}
+
+interface PolygonStats {
+  area: number;
+  centroid: [number, number];
+  boundR: number;
+}
+
+interface SplitAttempt {
+  nx: number;
+  ny: number;
+  d: number;
+  polyA: Array<[number, number]>;
+  polyB: Array<[number, number]>;
+  a: PolygonStats;
+  b: PolygonStats;
+}
+
+interface ChordInfo {
+  center: number;
+  halfLength: number;
+}
+
+/** 用半平面 n·p <= d 裁多边形（Sutherland–Hodgman）。 */
+function clipPolygon(
+  poly: Array<[number, number]>,
+  nx: number,
+  ny: number,
+  d: number,
+): Array<[number, number]> {
+  if (poly.length < 3) return [];
+  const output: Array<[number, number]> = [];
+  const epsilon = 1e-7;
+
+  for (let i = 0; i < poly.length; i += 1) {
+    const current = poly[i];
+    const previous = poly[(i + poly.length - 1) % poly.length];
+    const currentDistance = nx * current[0] + ny * current[1] - d;
+    const previousDistance = nx * previous[0] + ny * previous[1] - d;
+    const currentInside = currentDistance <= epsilon;
+    const previousInside = previousDistance <= epsilon;
+
+    if (currentInside !== previousInside) {
+      const denominator = previousDistance - currentDistance;
+      const t = Math.abs(denominator) < 1e-12 ? 0 : previousDistance / denominator;
+      output.push([
+        previous[0] + (current[0] - previous[0]) * t,
+        previous[1] + (current[1] - previous[1]) * t,
+      ]);
+    }
+    if (currentInside) output.push(current);
+  }
+
+  const cleaned: Array<[number, number]> = [];
+  for (const point of output) {
+    const last = cleaned[cleaned.length - 1];
+    if (!last || Math.hypot(point[0] - last[0], point[1] - last[1]) > 1e-7) {
+      cleaned.push(point);
+    }
+  }
+  if (cleaned.length > 1) {
+    const first = cleaned[0];
+    const last = cleaned[cleaned.length - 1];
+    if (Math.hypot(first[0] - last[0], first[1] - last[1]) <= 1e-7) cleaned.pop();
+  }
+  return cleaned.length >= 3 ? cleaned : [];
+}
+
+function polygonStats(poly: Array<[number, number]>): PolygonStats {
+  if (poly.length < 3) return { area: 0, centroid: [0, 0], boundR: 0 };
+  let signedArea = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < poly.length; i += 1) {
+    const [x0, y0] = poly[i];
+    const [x1, y1] = poly[(i + 1) % poly.length];
+    const cross = x0 * y1 - x1 * y0;
+    signedArea += cross;
+    cx += (x0 + x1) * cross;
+    cy += (y0 + y1) * cross;
+  }
+  const area = Math.abs(signedArea) * 0.5;
+  if (area < 1e-9) return { area: 0, centroid: [0, 0], boundR: 0 };
+  const divisor = 3 * signedArea;
+  const centroid: [number, number] = [cx / divisor, cy / divisor];
+  let boundR = 0;
+  for (const [x, y] of poly) {
+    boundR = Math.max(boundR, Math.hypot(x - centroid[0], y - centroid[1]));
+  }
+  return { area, centroid, boundR };
+}
+
+/** 线 n·p=d 与基础轮廓相交弦的中点（沿切线）和半长，单位都是基础半径。 */
+function polygonChord(
+  poly: Array<[number, number]>,
+  nx: number,
+  ny: number,
+  d: number,
+): ChordInfo | null {
+  const tx = -ny;
+  const ty = nx;
+  let min = Infinity;
+  let max = -Infinity;
+  const add = (x: number, y: number): void => {
+    const s = tx * x + ty * y;
+    if (s < min) min = s;
+    if (s > max) max = s;
+  };
+
+  for (let i = 0; i < poly.length; i += 1) {
+    const p0 = poly[i];
+    const p1 = poly[(i + 1) % poly.length];
+    const f0 = nx * p0[0] + ny * p0[1] - d;
+    const f1 = nx * p1[0] + ny * p1[1] - d;
+    if (Math.abs(f0) < 1e-7) add(p0[0], p0[1]);
+    if (Math.abs(f1) < 1e-7) add(p1[0], p1[1]);
+    if (f0 * f1 < 0) {
+      const t = f0 / (f0 - f1);
+      add(p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t);
+    }
+  }
+
+  if (!Number.isFinite(min) || max - min < 0.02) return null;
+  return { center: (min + max) * 0.5, halfLength: (max - min) * 0.5 };
+}
+
+/** 把世界坐标刀锋线段转成 sprite 局部归一化切面。 */
+function lineFromSegment(
+  segment: SliceSegment,
+  spriteX: number,
+  spriteY: number,
+  rot: number,
+  r: number,
+): CutPlane {
+  const cos = Math.cos(rot);
+  const sin = Math.sin(rot);
+  const dx = segment.x2 - segment.x1;
+  const dy = segment.y2 - segment.y1;
+  const localDx = dx * cos + dy * sin;
+  const localDy = -dx * sin + dy * cos;
+  const length = Math.hypot(localDx, localDy) || 1;
+  const nx = -localDy / length;
+  const ny = localDx / length;
+
+  const rx = segment.x1 - spriteX;
+  const ry = segment.y1 - spriteY;
+  const localX = (rx * cos + ry * sin) / r;
+  const localY = (-rx * sin + ry * cos) / r;
+  return { nx, ny, d: nx * localX + ny * localY };
+}
+
+function pieceSpriteCenter(piece: PieceEntity): { x: number; y: number } {
+  const cos = Math.cos(piece.rot);
+  const sin = Math.sin(piece.rot);
+  const cx = piece.centroid[0] * piece.r;
+  const cy = piece.centroid[1] * piece.r;
+  return {
+    x: piece.x - (cos * cx - sin * cy),
+    y: piece.y - (sin * cx + cos * cy),
   };
 }
 
@@ -89,7 +270,7 @@ export class Game {
   private resumePhase: Phase = 'playing';
 
   private fruits: FruitEntity[] = [];
-  private halves: HalfEntity[] = [];
+  private pieces: PieceEntity[] = [];
   private nextUid = 1;
 
   private score = 0;
@@ -151,13 +332,14 @@ export class Game {
         fruit.r *= s;
         fruit.gravity *= sy;
       }
-      for (const half of this.halves) {
-        half.x *= sx;
-        half.y *= sy;
-        half.vx *= sx;
-        half.vy *= sy;
-        half.r *= s;
-        half.gravity *= sy;
+      for (const piece of this.pieces) {
+        piece.x *= sx;
+        piece.y *= sy;
+        piece.vx *= sx;
+        piece.vy *= sy;
+        piece.r *= s;
+        piece.boundR *= s;
+        piece.gravity *= sy;
       }
     }
 
@@ -189,7 +371,7 @@ export class Game {
     this.strokeHadBomb = false;
     this.lastPointer = { x: 0, y: 0, has: false };
     this.fruits = [];
-    this.halves = [];
+    this.pieces = [];
     this.effects.reset();
     this.blade.reset();
     this.setPhase('ready');
@@ -216,7 +398,7 @@ export class Game {
 
   toMenu(): void {
     this.fruits = [];
-    this.halves = [];
+    this.pieces = [];
     this.effects.reset();
     this.blade.reset();
     this.score = 0;
@@ -417,15 +599,19 @@ export class Game {
     }
     this.fruits = keepFruits;
 
-    for (const half of this.halves) {
-      half.age += dt;
-      half.x += half.vx * dt;
-      half.y += half.vy * dt;
-      half.vy += half.gravity * dt;
-      half.rot += half.vr * dt;
+    for (const piece of this.pieces) {
+      piece.age += dt;
+      piece.x += piece.vx * dt;
+      piece.y += piece.vy * dt;
+      piece.vy += piece.gravity * dt;
+      piece.rot += piece.vr * dt;
     }
-    this.halves = this.halves.filter(
-      (half) => half.age < half.life && half.y - half.r < height + 120,
+    this.pieces = this.pieces.filter(
+      (piece) =>
+        piece.age < piece.life &&
+        piece.y - piece.boundR < height + 120 &&
+        piece.x > -width * 0.5 &&
+        piece.x < width * 1.5,
     );
   }
 
@@ -536,29 +722,70 @@ export class Game {
     if (this.phase !== 'playing') return;
     if (segment.speed < 85) return;
 
-    const hits = this.fruits.filter((fruit) => {
+    const fruitHits = this.fruits.filter((fruit) => {
       const radius = fruit.kind === 'bomb' ? fruit.r * 0.88 : fruit.r;
       return segmentCircleHit(segment.x1, segment.y1, segment.x2, segment.y2, fruit.x, fruit.y, radius);
     });
+    const pieceHits = this.pieces.filter((piece) =>
+      segmentCircleHit(segment.x1, segment.y1, segment.x2, segment.y2, piece.x, piece.y, piece.boundR * 0.96),
+    );
 
-    for (const fruit of hits) {
+    for (const fruit of fruitHits) {
       const index = this.fruits.indexOf(fruit);
       if (index === -1) continue;
-      this.fruits.splice(index, 1);
 
       if (fruit.kind === 'bomb') {
+        this.fruits.splice(index, 1);
         this.hitBomb(fruit);
-        if (this.phase !== 'playing') break;
+        if (this.phase !== 'playing') return;
       } else if (fruit.kind === 'banana') {
+        this.fruits.splice(index, 1);
         this.hitBanana(fruit);
       } else {
-        this.hitFruit(fruit, segment.angle);
+        // 先确认能切出两块，再移除整果；贴边划过时避免把水果“吃掉”却没有果块。
+        const pieces = this.hitFruit(fruit, segment);
+        if (!pieces) continue;
+        this.fruits.splice(index, 1);
+        this.addPieces(pieces);
       }
+    }
+
+    if (this.phase !== 'playing') return;
+
+    // 已经切下来的果块可以继续切；新产生的小块不会在同一段刀锋里被重复处理。
+    for (const piece of pieceHits) {
+      if (!this.pieces.includes(piece)) continue;
+      this.hitPiece(piece, segment);
     }
   }
 
-  private hitFruit(fruit: FruitEntity, cutAngle: number): void {
-    if (!fruit.def) return;
+  private hitFruit(fruit: FruitEntity, segment: SliceSegment): PieceEntity[] | null {
+    if (!fruit.def) return null;
+    const art = getFruitArt(fruit.def);
+    const line = lineFromSegment(segment, fruit.x, fruit.y, fruit.rot, fruit.r);
+    const baseArea = polygonStats(art.silhouette).area;
+    const pieces = this.splitSource(
+      {
+        def: fruit.def,
+        r: fruit.r,
+        rot: fruit.rot,
+        vx: fruit.vx,
+        vy: fruit.vy,
+        vr: fruit.vr,
+        gravity: fruit.gravity,
+        depth: fruit.depth,
+        centroid: [0, 0],
+        cuts: [],
+        poly: art.silhouette,
+        spriteX: fruit.x,
+        spriteY: fruit.y,
+      },
+      line,
+      baseArea,
+      true,
+    );
+    if (!pieces) return null;
+
     const critical = chance(0.085);
     const double = this.doubleTimer > 0;
     const points = fruit.def.points * (critical ? 2 : 1) * (double ? 2 : 1);
@@ -577,30 +804,155 @@ export class Game {
       clamp(fruit.r * 0.7, 18, 30),
       subParts.join(' · '),
     );
-    this.effects.sliceBurst(fruit.x, fruit.y, fruit.r, fruit.def, cutAngle, clamp(fruit.r / 38, 0.7, 1.4));
+    this.effects.sliceBurst(fruit.x, fruit.y, fruit.r, fruit.def, segment.angle, clamp(fruit.r / 38, 0.7, 1.4));
     this.audio.playSlice(clamp(fruit.r / 48, 0.25, 1));
     if (critical) this.audio.playCritical();
 
-    const normalX = Math.cos(cutAngle + Math.PI / 2);
-    const normalY = Math.sin(cutAngle + Math.PI / 2);
-    for (const side of [-1, 1] as const) {
-      const imp = rand(55, 120);
-      this.halves.push({
-        def: fruit.def,
-        x: fruit.x + normalX * side * fruit.r * 0.08,
-        y: fruit.y + normalY * side * fruit.r * 0.08,
-        vx: fruit.vx + normalX * side * imp + rand(-16, 16),
-        vy: fruit.vy * 0.55 + normalY * side * imp - rand(6, 26),
-        gravity: fruit.gravity,
-        r: fruit.r,
-        rot: fruit.rot,
-        vr: fruit.vr + side * rand(1.4, 3.6),
-        cutAngle,
-        side,
-        depth: fruit.depth,
-        age: 0,
-        life: rand(5.5, 7.2),
-      });
+    return pieces;
+  }
+
+  private hitPiece(piece: PieceEntity, segment: SliceSegment): void {
+    if (piece.cuts.length >= MAX_PIECE_CUTS) return;
+    const center = pieceSpriteCenter(piece);
+    const line = lineFromSegment(segment, center.x, center.y, piece.rot, piece.r);
+    const baseArea = polygonStats(getFruitArt(piece.def).silhouette).area;
+    const nextPieces = this.splitSource(
+      {
+        def: piece.def,
+        r: piece.r,
+        rot: piece.rot,
+        vx: piece.vx,
+        vy: piece.vy,
+        vr: piece.vr,
+        gravity: piece.gravity,
+        depth: piece.depth,
+        centroid: piece.centroid,
+        cuts: piece.cuts,
+        poly: piece.poly,
+        spriteX: center.x,
+        spriteY: center.y,
+      },
+      line,
+      baseArea,
+      false,
+    );
+    if (!nextPieces) return;
+
+    const index = this.pieces.indexOf(piece);
+    if (index === -1) return;
+    this.pieces.splice(index, 1);
+    this.addPieces(nextPieces);
+
+    // 小块不重复计分，只给切碎反馈，避免反复切同一块刷分。
+    this.effects.sliceBurst(
+      piece.x,
+      piece.y,
+      Math.max(10, piece.boundR),
+      piece.def,
+      segment.angle,
+      0.42,
+    );
+    this.effects.addRing(
+      piece.x,
+      piece.y,
+      piece.boundR * 0.25,
+      piece.boundR * 1.45,
+      withAlpha('#ffffff', 0.35),
+      0.2,
+      1.5,
+    );
+    this.audio.playSlice(0.18);
+  }
+
+  private splitSource(
+    source: SliceSource,
+    line: CutPlane,
+    baseArea: number,
+    allowCenterFallback: boolean,
+  ): PieceEntity[] | null {
+    if (source.cuts.length >= MAX_PIECE_CUTS) return null;
+    const minArea = baseArea * MIN_PIECE_AREA_RATIO;
+
+    const attempt = (nx: number, ny: number, d: number): SplitAttempt | null => {
+      const polyA = clipPolygon(source.poly, nx, ny, d);
+      const polyB = clipPolygon(source.poly, -nx, -ny, -d);
+      if (polyA.length < 3 || polyB.length < 3) return null;
+      const a = polygonStats(polyA);
+      const b = polygonStats(polyB);
+      if (a.area < minArea || b.area < minArea) return null;
+      return { nx, ny, d, polyA, polyB, a, b };
+    };
+
+    let result = attempt(line.nx, line.ny, line.d);
+    if (!result && allowCenterFallback) {
+      // 刀锋太贴边时退回穿过中心的平行刀线，保证整果一定能切开。
+      result = attempt(line.nx, line.ny, 0);
+    }
+    if (!result) return null;
+
+    return [
+      this.makePiece(source, result.polyA, result.a, { nx: result.nx, ny: result.ny, d: result.d }, -1),
+      this.makePiece(source, result.polyB, result.b, { nx: -result.nx, ny: -result.ny, d: -result.d }, 1),
+    ];
+  }
+
+  private makePiece(
+    source: SliceSource,
+    poly: Array<[number, number]>,
+    stats: PolygonStats,
+    constraint: CutPlane,
+    side: -1 | 1,
+  ): PieceEntity {
+    const cos = Math.cos(source.rot);
+    const sin = Math.sin(source.rot);
+    const [cx, cy] = stats.centroid;
+    const offsetX = cx * source.r;
+    const offsetY = cy * source.r;
+    // 重心在 sprite 中心之外；世界位置 = 原精灵中心 + R(rot) * (重心偏移)。
+    const x = source.spriteX + (cos * offsetX - sin * offsetY);
+    const y = source.spriteY + (sin * offsetX + cos * offsetY);
+
+    // 绕旧重心旋转的线速度，在新重心处加上 ω × r，保证切开瞬间视觉连续。
+    const dx = (cx - source.centroid[0]) * source.r;
+    const dy = (cy - source.centroid[1]) * source.r;
+    const leverX = cos * dx - sin * dy;
+    const leverY = sin * dx + cos * dy;
+    let vx = source.vx - source.vr * leverY;
+    let vy = source.vy + source.vr * leverX;
+
+    // 每块沿着切面的外侧方向分开；constraint 的外侧是 -n。
+    const sepX = -constraint.nx;
+    const sepY = -constraint.ny;
+    const sepWorldX = cos * sepX - sin * sepY;
+    const sepWorldY = sin * sepX + cos * sepY;
+    const impulse = rand(45, 95) * clamp(source.r / 45, 0.65, 1.2);
+    vx += sepWorldX * impulse + rand(-10, 10);
+    vy += sepWorldY * impulse - rand(4, 18);
+
+    return {
+      def: source.def,
+      x,
+      y,
+      vx,
+      vy,
+      gravity: source.gravity,
+      r: source.r,
+      rot: source.rot,
+      vr: source.vr + side * rand(1.2, 3.4),
+      depth: source.depth,
+      age: 0,
+      life: rand(6, 8),
+      poly,
+      centroid: [cx, cy],
+      boundR: stats.boundR * source.r,
+      cuts: [...source.cuts, constraint],
+    };
+  }
+
+  private addPieces(pieces: PieceEntity[]): void {
+    for (const piece of pieces) this.pieces.push(piece);
+    if (this.pieces.length > MAX_PIECES) {
+      this.pieces.splice(0, this.pieces.length - MAX_PIECES);
     }
   }
 
@@ -750,8 +1102,8 @@ export class Game {
     for (const fruit of this.fruits) {
       items.push({ depth: fruit.depth, run: () => this.drawFruitEntity(ctx, fruit, now) });
     }
-    for (const half of this.halves) {
-      items.push({ depth: half.depth, run: () => this.drawHalf(ctx, half) });
+    for (const piece of this.pieces) {
+      items.push({ depth: piece.depth, run: () => this.drawPiece(ctx, piece) });
     }
     items.sort((a, b) => a.depth - b.depth);
     for (const item of items) item.run();
@@ -842,62 +1194,78 @@ export class Game {
     ctx.restore();
   }
 
-  private drawHalf(ctx: CanvasRenderingContext2D, half: HalfEntity): void {
-    const art = getFruitArt(half.def);
-    const fade = half.age > half.life - 0.45 ? clamp((half.life - half.age) / 0.45, 0, 1) : 1;
+  private drawPiece(ctx: CanvasRenderingContext2D, piece: PieceEntity): void {
+    const art = getFruitArt(piece.def);
+    const fade = piece.age > piece.life - 0.45 ? clamp((piece.life - piece.age) / 0.45, 0, 1) : 1;
     if (fade <= 0) return;
 
-    const localCut = half.cutAngle - half.rot;
-    const cos = Math.cos(localCut);
-    const sin = Math.sin(localCut);
-    const nx = -sin;
-    const ny = cos;
-    const span = half.r * 3.4;
-    const offset = span * half.side;
+    const { r, centroid } = piece;
+    const [cx, cy] = centroid;
+    const big = r * 4;
 
     ctx.save();
     ctx.globalAlpha = fade;
-    ctx.translate(half.x, half.y);
-    ctx.rotate(half.rot);
+    ctx.translate(piece.x, piece.y);
+    ctx.rotate(piece.rot);
 
-    const halfClip = new Path2D();
-    halfClip.moveTo(-cos * span, -sin * span);
-    halfClip.lineTo(cos * span, sin * span);
-    halfClip.lineTo(cos * span + nx * offset, sin * span + ny * offset);
-    halfClip.lineTo(-cos * span + nx * offset, -sin * span + ny * offset);
-    halfClip.closePath();
-    ctx.clip(halfClip);
+    // 所有切面半平面共同裁剪精灵；这样叶子等轮廓外细节也会被正确切开。
+    for (const cut of piece.cuts) {
+      // q = (p - centroid) * r，因此 n·p<=d 变成 n·q <= r*(d - n·centroid)。
+      const dq = r * (cut.d - cut.nx * cx - cut.ny * cy);
+      const nx = cut.nx;
+      const ny = cut.ny;
+      const tx = -ny;
+      const ty = nx;
+      const lineX = nx * dq;
+      const lineY = ny * dq;
+      const path = new Path2D();
+      path.moveTo(lineX + tx * big, lineY + ty * big);
+      path.lineTo(lineX - tx * big, lineY - ty * big);
+      path.lineTo(lineX - tx * big - nx * big, lineY - ty * big - ny * big);
+      path.lineTo(lineX + tx * big - nx * big, lineY + ty * big - ny * big);
+      path.closePath();
+      ctx.clip(path);
+    }
 
+    // 精灵中心相对重心是 -centroid*r。
+    const spriteX = -cx * r;
+    const spriteY = -cy * r;
     ctx.drawImage(
       art.canvas,
-      -half.r * SPRITE_DRAW / 2,
-      -half.r * SPRITE_DRAW / 2,
-      half.r * SPRITE_DRAW,
-      half.r * SPRITE_DRAW,
+      spriteX - (r * SPRITE_DRAW) / 2,
+      spriteY - (r * SPRITE_DRAW) / 2,
+      r * SPRITE_DRAW,
+      r * SPRITE_DRAW,
     );
 
-    // 切面只画在水果轮廓内，避免溢出到叶子外。
+    // 切面只画在水果本体轮廓内，避免把果肉画到叶子上。
     const silhouette = new Path2D();
     art.silhouette.forEach(([x, y], index) => {
-      const px = x * half.r;
-      const py = y * half.r;
+      const px = (x - cx) * r;
+      const py = (y - cy) * r;
       if (index === 0) silhouette.moveTo(px, py);
       else silhouette.lineTo(px, py);
     });
     silhouette.closePath();
     ctx.save();
     ctx.clip(silhouette);
-    drawCutFace(ctx, half.def, half.r, localCut);
+
+    for (const cut of piece.cuts) {
+      const chord = polygonChord(art.silhouette, cut.nx, cut.ny, cut.d);
+      if (!chord) continue;
+      const dq = r * (cut.d - cut.nx * cx - cut.ny * cy);
+      const tx = -cut.ny;
+      const ty = cut.nx;
+      const bandX = cut.nx * dq + tx * chord.center * r;
+      const bandY = cut.ny * dq + ty * chord.center * r;
+      ctx.save();
+      ctx.translate(bandX, bandY);
+      ctx.rotate(Math.atan2(ty, tx));
+      drawCutFaceBand(ctx, piece.def, r, chord.halfLength * r);
+      ctx.restore();
+    }
+
     ctx.restore();
-
-    // 切口高光
-    ctx.strokeStyle = 'rgba(255,255,255,0.24)';
-    ctx.lineWidth = Math.max(1, half.r * 0.02);
-    ctx.beginPath();
-    ctx.moveTo(-cos * half.r * 0.9, -sin * half.r * 0.9);
-    ctx.lineTo(cos * half.r * 0.9, sin * half.r * 0.9);
-    ctx.stroke();
-
     ctx.restore();
   }
 
@@ -1013,7 +1381,13 @@ export class Game {
         r: fruit.r,
         special: fruit.special,
       })),
-      halves: this.halves.length,
+      pieces: this.pieces.map((piece) => ({
+        x: piece.x,
+        y: piece.y,
+        r: piece.boundR,
+        cuts: piece.cuts.length,
+        rot: piece.rot,
+      })),
       stats: { ...this.stats },
       freeze: this.freezeTimer,
       double: this.doubleTimer,

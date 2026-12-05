@@ -702,19 +702,21 @@ function drawSeed(
   ctx.restore();
 }
 
-/** 在半个水果的局部坐标里画切面。调用前已做裁切。 */
-export function drawCutFace(
+/**
+ * 在局部坐标里画一条切面：x 轴沿刀线，y 轴指向法线。
+ * 调用方负责旋转/平移到刀线，并裁切到果块轮廓。
+ */
+export function drawCutFaceBand(
   ctx: CanvasRenderingContext2D,
   def: FruitDef,
   r: number,
-  angle: number,
+  halfLength = r * 0.94,
 ): void {
-  const h = Math.max(3.6, r * 0.29);
-  const len = r * 0.94;
+  const h = Math.max(3.2, r * 0.29);
+  const len = Math.max(halfLength, r * 0.16);
   const rind = def.shape === 'melon' ? '#1d6b3a' : shadeColor(def.colors.base, -0.16);
 
   ctx.save();
-  ctx.rotate(angle);
 
   ctx.fillStyle = withAlpha(def.colors.outline, 0.5);
   ctx.fillRect(-len, -h / 2 - 1.4, len * 2, h + 2.8);
