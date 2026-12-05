@@ -294,6 +294,7 @@ export class Game {
 
   private strokeSlices = 0;
   private strokeHadBomb = false;
+  private strokeId = 0;
   private lastPointer = { x: 0, y: 0, has: false };
   private lastWhoosh = 0;
 
@@ -369,6 +370,7 @@ export class Game {
     this.frenzyTimer = 0;
     this.strokeSlices = 0;
     this.strokeHadBomb = false;
+    this.strokeId = 0;
     this.lastPointer = { x: 0, y: 0, has: false };
     this.fruits = [];
     this.pieces = [];
@@ -409,6 +411,7 @@ export class Game {
     this.attractTimer = 0.6;
     this.strokeSlices = 0;
     this.strokeHadBomb = false;
+    this.strokeId = 0;
     this.readyTimer = 0;
     this.goBanner = 0;
     this.freezeTimer = 0;
@@ -450,6 +453,7 @@ export class Game {
 
   pointerDown(x: number, y: number, pointerId: number, now: number): void {
     if (this.phase !== 'playing') return;
+    this.strokeId += 1;
     this.blade.start(x, y, pointerId, now);
     this.lastPointer = { x, y, has: true };
     this.strokeSlices = 0;
@@ -726,8 +730,11 @@ export class Game {
       const radius = fruit.kind === 'bomb' ? fruit.r * 0.88 : fruit.r;
       return segmentCircleHit(segment.x1, segment.y1, segment.x2, segment.y2, fruit.x, fruit.y, radius);
     });
-    const pieceHits = this.pieces.filter((piece) =>
-      segmentCircleHit(segment.x1, segment.y1, segment.x2, segment.y2, piece.x, piece.y, piece.boundR * 0.96),
+    // 同一刀里刚切出来的果块整刀免疫；抬手后 strokeId 更新，下一刀才能继续切。
+    const pieceHits = this.pieces.filter(
+      (piece) =>
+        piece.strokeId !== this.strokeId &&
+        segmentCircleHit(segment.x1, segment.y1, segment.x2, segment.y2, piece.x, piece.y, piece.boundR * 0.96),
     );
 
     for (const fruit of fruitHits) {
@@ -946,6 +953,7 @@ export class Game {
       centroid: [cx, cy],
       boundR: stats.boundR * source.r,
       cuts: [...source.cuts, constraint],
+      strokeId: this.strokeId,
     };
   }
 
@@ -1386,8 +1394,10 @@ export class Game {
         y: piece.y,
         r: piece.boundR,
         cuts: piece.cuts.length,
+        strokeId: piece.strokeId,
         rot: piece.rot,
       })),
+      strokeId: this.strokeId,
       stats: { ...this.stats },
       freeze: this.freezeTimer,
       double: this.doubleTimer,
@@ -1431,6 +1441,8 @@ export class Game {
 
   debugSlice(x1: number, y1: number, x2: number, y2: number): void {
     const angle = Math.atan2(y2 - y1, x2 - x1);
+    // 每次调试切片模拟一次新的按下-抬起，方便连续测试多刀。
+    this.strokeId += 1;
     this.trySlice({ x1, y1, x2, y2, speed: 1400, angle });
   }
 
