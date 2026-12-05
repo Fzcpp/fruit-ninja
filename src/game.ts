@@ -123,6 +123,13 @@ function loadCareer(): CareerStats {
   };
 }
 
+interface LocalCut extends CutPlane {
+  /** sprite 局部坐标里沿刀锋的单位方向。 */
+  tx: number;
+  ty: number;
+  speed: number;
+}
+
 interface SliceSource {
   def: FruitDef;
   r: number;
@@ -277,7 +284,7 @@ function lineFromSegment(
   spriteY: number,
   rot: number,
   r: number,
-): CutPlane {
+): LocalCut {
   const cos = Math.cos(rot);
   const sin = Math.sin(rot);
   const dx = segment.x2 - segment.x1;
@@ -285,14 +292,16 @@ function lineFromSegment(
   const localDx = dx * cos + dy * sin;
   const localDy = -dx * sin + dy * cos;
   const length = Math.hypot(localDx, localDy) || 1;
-  const nx = -localDy / length;
-  const ny = localDx / length;
+  const tx = localDx / length;
+  const ty = localDy / length;
+  const nx = -ty;
+  const ny = tx;
 
   const rx = segment.x1 - spriteX;
   const ry = segment.y1 - spriteY;
   const localX = (rx * cos + ry * sin) / r;
   const localY = (-rx * sin + ry * cos) / r;
-  return { nx, ny, d: nx * localX + ny * localY };
+  return { nx, ny, d: nx * localX + ny * localY, tx, ty, speed: segment.speed };
 }
 
 function pieceSpriteCenter(piece: PieceEntity): { x: number; y: number } {
@@ -1031,7 +1040,7 @@ export class Game {
 
   private splitSource(
     source: SliceSource,
-    line: CutPlane,
+    line: LocalCut,
     baseArea: number,
     allowCenterFallback: boolean,
   ): PieceEntity[] | null {
@@ -1056,8 +1065,8 @@ export class Game {
     if (!result) return null;
 
     return [
-      this.makePiece(source, result.polyA, result.a, { nx: result.nx, ny: result.ny, d: result.d }, -1),
-      this.makePiece(source, result.polyB, result.b, { nx: -result.nx, ny: -result.ny, d: -result.d }, 1),
+      this.makePiece(source, result.polyA, result.a, { nx: result.nx, ny: result.ny, d: result.d }, -1, line),
+      this.makePiece(source, result.polyB, result.b, { nx: -result.nx, ny: -result.ny, d: -result.d }, 1, line),
     ];
   }
 
@@ -1067,6 +1076,7 @@ export class Game {
     stats: PolygonStats,
     constraint: CutPlane,
     side: -1 | 1,
+    cut: LocalCut,
   ): PieceEntity {
     const cos = Math.cos(source.rot);
     const sin = Math.sin(source.rot);
@@ -1093,6 +1103,13 @@ export class Game {
     const impulse = rand(45, 95) * clamp(source.r / 45, 0.65, 1.2);
     vx += sepWorldX * impulse + rand(-10, 10);
     vy += sepWorldY * impulse - rand(4, 18);
+
+    // 两块都继承挥刀方向的推力：法线负责分开，切线负责顺着刀锋飞出去。
+    const alongWorldX = cos * cut.tx - sin * cut.ty;
+    const alongWorldY = sin * cut.tx + cos * cut.ty;
+    const along = rand(35, 70) * clamp(source.r / 45, 0.7, 1.3) * clamp(cut.speed / 1200, 0.4, 1.6);
+    vx += alongWorldX * along;
+    vy += alongWorldY * along - rand(0, 5);
 
     const piece: PieceEntity = {
       def: source.def,
