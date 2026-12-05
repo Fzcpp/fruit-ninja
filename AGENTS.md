@@ -27,6 +27,7 @@ python -m http.server 8765 --directory site --bind 127.0.0.1
 
 - `src/main.ts`：DOM 外壳。标题页、模式卡、HUD、暂停/结算、按钮、键盘、指针、存储、`lowpoly:ready/exit`。`Game` 不直接碰 DOM。
 - `src/game.ts`：单局状态机（`menu/ready/playing/paused/ending/over`）、生成、物理、刀锋命中、计分、渲染。调试入口 `window.__fruitNinja` 也在这里接线。
+- 果块外观在 `makePiece` 时由 `bakePieceArt` 一次性烘焙到离屏 canvas；`drawPiece` 每帧只做一次 `drawImage`。不要改回逐帧 `clip()` / `drawCutFaceBand()`：多段切时那会明显掉帧。
 - `src/fruits.ts`：用 Canvas 程序化生成水果精灵（400×400，9 种水果 + 炸弹 + 3 种特殊香蕉）。**不要手改生成结果**，改配色/轮廓/切面逻辑后重新加载即可，没有预生成文件。
 - `src/background.ts`：夜间道场，`resize()` 时烘焙到离屏画布；动态层只画灯笼呼吸、尘埃、落叶和薄雾。
 - `src/effects.ts`：粒子、果汁污渍、冲击波、飘字、震屏、闪光。粒子上限 420、污渍上限 26，不要无限增长。
@@ -45,7 +46,7 @@ python -m http.server 8765 --directory site --bind 127.0.0.1
 - 特殊香蕉：冰冻 5.5 秒（水果物理 ×0.34，计时器照常走）、双倍 8 秒、狂热 4.5 秒（生成间隔 0.15 秒）。
 - 水果从屏幕下方抛物线抛起，落出屏幕算漏掉；经典模式漏水果扣命，街机/禅意只记统计。
 - 最高分按模式存在 `localStorage` 的 `fruit-ninja:bests:v1`；静音键 `fruit-ninja:muted:v1`；模式记忆 `fruit-ninja:mode:v1`。
-- 切片视觉：整果按**实际刀线**（可偏心）用半平面裁切精灵；果块保留累积切面，可以继续切。每颗水果最多 4 刀 / 16 块，单块面积低于整果轮廓的 1.2% 就停止；活动果块上限 72。不要改回“固定中心切两半”。
+- 切片视觉：整果按**实际刀线**（可偏心）用半平面裁切精灵；果块保留累积切面，可以继续切。每颗水果最多 4 刀 / 16 块，单块面积低于整果轮廓的 1.2% 就停止；活动果块上限 56。不要改回“固定中心切两半”。
 - 果块用 `PieceEntity`：`poly` 是 sprite 局部归一化轮廓，`centroid` 决定物理/碰撞中心，`cuts` 是累积的半平面切面。切面同时用于绘制和下一次裁切，改签名必须同步 `drawPiece` 与 `splitSource`。
 - 果块物理按重心算；切开瞬间新块的世界位置 = 原精灵中心 + R(rot)·(新重心偏移)，速度要补 `ω × 杠杆`，否则会瞬移。
 

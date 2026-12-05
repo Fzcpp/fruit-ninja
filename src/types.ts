@@ -89,6 +89,10 @@ export interface PieceEntity {
   boundR: number;
   /** 所有切面，sprite 局部坐标。 */
   cuts: CutPlane[];
+  /** 切出时烘焙的最终外观；运行时每帧只画这一张图。 */
+  art: HTMLCanvasElement;
+  /** art 的逻辑尺寸（绘制时用），像素尺寸 = artSize * 烘焙倍率。 */
+  artSize: number;
 }
 
 export interface BuffSnapshot {

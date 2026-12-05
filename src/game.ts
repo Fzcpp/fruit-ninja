@@ -30,6 +30,7 @@ import {
   TAU,
   chance,
   clamp,
+  createCanvas,
   easeOutCubic,
   rand,
   readStorage,
@@ -58,7 +59,7 @@ const MODE_CONFIG: Record<ModeId, ModeConfig> = {
 
 const BEST_KEY = 'fruit-ninja:bests:v1';
 const MAX_PIECE_CUTS = 4;
-const MAX_PIECES = 72;
+const MAX_PIECES = 56;
 /** 每一块至少要保留整果轮廓面积的这个比例，避免切出细到看不见的碎屑。 */
 const MIN_PIECE_AREA_RATIO = 0.012;
 
@@ -253,6 +254,72 @@ function pieceSpriteCenter(piece: PieceEntity): { x: number; y: number } {
     x: piece.x - (cos * cx - sin * cy),
     y: piece.y - (sin * cx + cos * cy),
   };
+}
+
+/**
+ * 在已经平移到果块重心的 ctx 上画它最终的静态外观。
+ * 只在果块创建时调用一次；运行时 drawPiece 只 drawImage 烘焙结果。
+ */
+function renderPieceArtTo(ctx: CanvasRenderingContext2D, piece: PieceEntity): void {
+  const art = getFruitArt(piece.def);
+  const r = piece.r;
+  const [cx, cy] = piece.centroid;
+  const big = r * 4;
+
+  for (const cut of piece.cuts) {
+    const dq = r * (cut.d - cut.nx * cx - cut.ny * cy);
+    const nx = cut.nx;
+    const ny = cut.ny;
+    const tx = -ny;
+    const ty = nx;
+    const lineX = nx * dq;
+    const lineY = ny * dq;
+    const path = new Path2D();
+    path.moveTo(lineX + tx * big, lineY + ty * big);
+    path.lineTo(lineX - tx * big, lineY - ty * big);
+    path.lineTo(lineX - tx * big - nx * big, lineY - ty * big - ny * big);
+    path.lineTo(lineX + tx * big - nx * big, lineY + ty * big - ny * big);
+    path.closePath();
+    ctx.clip(path);
+  }
+
+  const spriteX = -cx * r;
+  const spriteY = -cy * r;
+  ctx.drawImage(
+    art.canvas,
+    spriteX - (r * SPRITE_DRAW) / 2,
+    spriteY - (r * SPRITE_DRAW) / 2,
+    r * SPRITE_DRAW,
+    r * SPRITE_DRAW,
+  );
+
+  const silhouette = new Path2D();
+  art.silhouette.forEach(([x, y], index) => {
+    const px = (x - cx) * r;
+    const py = (y - cy) * r;
+    if (index === 0) silhouette.moveTo(px, py);
+    else silhouette.lineTo(px, py);
+  });
+  silhouette.closePath();
+  ctx.save();
+  ctx.clip(silhouette);
+
+  for (const cut of piece.cuts) {
+    const chord = polygonChord(art.silhouette, cut.nx, cut.ny, cut.d);
+    if (!chord) continue;
+    const dq = r * (cut.d - cut.nx * cx - cut.ny * cy);
+    const tx = -cut.ny;
+    const ty = cut.nx;
+    const bandX = cut.nx * dq + tx * chord.center * r;
+    const bandY = cut.ny * dq + ty * chord.center * r;
+    ctx.save();
+    ctx.translate(bandX, bandY);
+    ctx.rotate(Math.atan2(ty, tx));
+    drawCutFaceBand(ctx, piece.def, r, chord.halfLength * r);
+    ctx.restore();
+  }
+
+  ctx.restore();
 }
 
 /**
@@ -955,7 +1022,7 @@ export class Game {
     vx += sepWorldX * impulse + rand(-10, 10);
     vy += sepWorldY * impulse - rand(4, 18);
 
-    return {
+    const piece: PieceEntity = {
       def: source.def,
       x,
       y,
@@ -972,7 +1039,22 @@ export class Game {
       centroid: [cx, cy],
       boundR: stats.boundR * source.r,
       cuts: [...source.cuts, constraint],
+      art: document.createElement('canvas'),
+      artSize: 0,
     };
+    this.bakePieceArt(piece);
+    return piece;
+  }
+
+  /** 果块形状不再变化；把裁切和切面一次性烘焙，避免每帧重复 clip / 渐变。 */
+  private bakePieceArt(piece: PieceEntity): void {
+    const logicalSize = Math.ceil(piece.r * (SPRITE_DRAW + 0.7));
+    const scale = clamp(this.dpr, 1, 1.5);
+    const [canvas, ctx] = createCanvas(logicalSize * scale, logicalSize * scale);
+    ctx.setTransform(scale, 0, 0, scale, canvas.width / 2, canvas.height / 2);
+    renderPieceArtTo(ctx, piece);
+    piece.art = canvas;
+    piece.artSize = logicalSize;
   }
 
   private addStrokeGuard(x: number, y: number, radius: number, pieces: PieceEntity[]): void {
@@ -1231,77 +1313,16 @@ export class Game {
   }
 
   private drawPiece(ctx: CanvasRenderingContext2D, piece: PieceEntity): void {
-    const art = getFruitArt(piece.def);
     const fade = piece.age > piece.life - 0.45 ? clamp((piece.life - piece.age) / 0.45, 0, 1) : 1;
-    if (fade <= 0) return;
+    if (fade <= 0 || piece.artSize <= 0) return;
 
-    const { r, centroid } = piece;
-    const [cx, cy] = centroid;
-    const big = r * 4;
-
+    // 裁切和切面已在烘焙时完成；运行时每个果块只画一次图。
+    const half = piece.artSize / 2;
     ctx.save();
     ctx.globalAlpha = fade;
     ctx.translate(piece.x, piece.y);
     ctx.rotate(piece.rot);
-
-    // 所有切面半平面共同裁剪精灵；这样叶子等轮廓外细节也会被正确切开。
-    for (const cut of piece.cuts) {
-      // q = (p - centroid) * r，因此 n·p<=d 变成 n·q <= r*(d - n·centroid)。
-      const dq = r * (cut.d - cut.nx * cx - cut.ny * cy);
-      const nx = cut.nx;
-      const ny = cut.ny;
-      const tx = -ny;
-      const ty = nx;
-      const lineX = nx * dq;
-      const lineY = ny * dq;
-      const path = new Path2D();
-      path.moveTo(lineX + tx * big, lineY + ty * big);
-      path.lineTo(lineX - tx * big, lineY - ty * big);
-      path.lineTo(lineX - tx * big - nx * big, lineY - ty * big - ny * big);
-      path.lineTo(lineX + tx * big - nx * big, lineY + ty * big - ny * big);
-      path.closePath();
-      ctx.clip(path);
-    }
-
-    // 精灵中心相对重心是 -centroid*r。
-    const spriteX = -cx * r;
-    const spriteY = -cy * r;
-    ctx.drawImage(
-      art.canvas,
-      spriteX - (r * SPRITE_DRAW) / 2,
-      spriteY - (r * SPRITE_DRAW) / 2,
-      r * SPRITE_DRAW,
-      r * SPRITE_DRAW,
-    );
-
-    // 切面只画在水果本体轮廓内，避免把果肉画到叶子上。
-    const silhouette = new Path2D();
-    art.silhouette.forEach(([x, y], index) => {
-      const px = (x - cx) * r;
-      const py = (y - cy) * r;
-      if (index === 0) silhouette.moveTo(px, py);
-      else silhouette.lineTo(px, py);
-    });
-    silhouette.closePath();
-    ctx.save();
-    ctx.clip(silhouette);
-
-    for (const cut of piece.cuts) {
-      const chord = polygonChord(art.silhouette, cut.nx, cut.ny, cut.d);
-      if (!chord) continue;
-      const dq = r * (cut.d - cut.nx * cx - cut.ny * cy);
-      const tx = -cut.ny;
-      const ty = cut.nx;
-      const bandX = cut.nx * dq + tx * chord.center * r;
-      const bandY = cut.ny * dq + ty * chord.center * r;
-      ctx.save();
-      ctx.translate(bandX, bandY);
-      ctx.rotate(Math.atan2(ty, tx));
-      drawCutFaceBand(ctx, piece.def, r, chord.halfLength * r);
-      ctx.restore();
-    }
-
-    ctx.restore();
+    ctx.drawImage(piece.art, -half, -half, piece.artSize, piece.artSize);
     ctx.restore();
   }
 
