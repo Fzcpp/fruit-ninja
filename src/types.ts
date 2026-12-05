@@ -89,8 +89,6 @@ export interface PieceEntity {
   boundR: number;
   /** 所有切面，sprite 局部坐标。 */
   cuts: CutPlane[];
-  /** 创建这块果肉的按下-抬起序号；同一刀内不再切它。 */
-  strokeId: number;
 }
 
 export interface BuffSnapshot {

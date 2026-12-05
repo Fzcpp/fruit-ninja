@@ -109,6 +109,13 @@ interface ChordInfo {
   halfLength: number;
 }
 
+interface StrokeGuard {
+  x: number;
+  y: number;
+  r: number;
+  pieces: PieceEntity[];
+}
+
 /** 用半平面 n·p <= d 裁多边形（Sutherland–Hodgman）。 */
 function clipPolygon(
   poly: Array<[number, number]>,
@@ -294,7 +301,7 @@ export class Game {
 
   private strokeSlices = 0;
   private strokeHadBomb = false;
-  private strokeId = 0;
+  private strokeGuards: StrokeGuard[] = [];
   private lastPointer = { x: 0, y: 0, has: false };
   private lastWhoosh = 0;
 
@@ -370,7 +377,7 @@ export class Game {
     this.frenzyTimer = 0;
     this.strokeSlices = 0;
     this.strokeHadBomb = false;
-    this.strokeId = 0;
+    this.strokeGuards = [];
     this.lastPointer = { x: 0, y: 0, has: false };
     this.fruits = [];
     this.pieces = [];
@@ -385,6 +392,7 @@ export class Game {
     this.resumePhase = this.phase;
     this.blade.reset();
     this.strokeSlices = 0;
+    this.strokeGuards = [];
     this.setPhase('paused');
   }
 
@@ -411,7 +419,7 @@ export class Game {
     this.attractTimer = 0.6;
     this.strokeSlices = 0;
     this.strokeHadBomb = false;
-    this.strokeId = 0;
+    this.strokeGuards = [];
     this.readyTimer = 0;
     this.goBanner = 0;
     this.freezeTimer = 0;
@@ -453,7 +461,7 @@ export class Game {
 
   pointerDown(x: number, y: number, pointerId: number, now: number): void {
     if (this.phase !== 'playing') return;
-    this.strokeId += 1;
+    this.strokeGuards = [];
     this.blade.start(x, y, pointerId, now);
     this.lastPointer = { x, y, has: true };
     this.strokeSlices = 0;
@@ -466,18 +474,22 @@ export class Game {
     if (!this.blade.isActive || this.blade.activePointer !== pointerId) return;
     this.lastPointer = { x, y, has: true };
     const segment = this.blade.move(x, y, now);
-    if (!segment) return;
-    if (segment.speed > 130 && now - this.lastWhoosh > 110) {
-      this.audio.playWhoosh(clamp(segment.speed / 1500, 0.2, 1));
-      this.lastWhoosh = now;
+    if (segment) {
+      if (segment.speed > 130 && now - this.lastWhoosh > 110) {
+        this.audio.playWhoosh(clamp(segment.speed / 1500, 0.2, 1));
+        this.lastWhoosh = now;
+      }
+      this.trySlice(segment);
     }
-    this.trySlice(segment);
+    // 即使这一小段太慢没有切东西，也要更新守卫；否则刀尖离开范围后仍会被旧守卫挡住。
+    this.updateStrokeGuards(x, y);
   }
 
   pointerUp(now: number): void {
     if (!this.blade.isActive) return;
     this.blade.end(now);
     this.finishStroke();
+    this.strokeGuards = [];
   }
 
   pointerCancel(now: number): void {
@@ -485,6 +497,7 @@ export class Game {
     this.blade.end(now);
     this.strokeSlices = 0;
     this.strokeHadBomb = false;
+    this.strokeGuards = [];
   }
 
   // ------------------------------------------------------------------ 更新
@@ -730,10 +743,14 @@ export class Game {
       const radius = fruit.kind === 'bomb' ? fruit.r * 0.88 : fruit.r;
       return segmentCircleHit(segment.x1, segment.y1, segment.x2, segment.y2, fruit.x, fruit.y, radius);
     });
-    // 同一刀里刚切出来的果块整刀免疫；抬手后 strokeId 更新，下一刀才能继续切。
+    // 同一刀内，刚切出的果块在“切前范围”里免疫；刀尖离开范围后守卫解除，可以继续切。
+    const protectedPieces = new Set<PieceEntity>();
+    for (const guard of this.strokeGuards) {
+      for (const piece of guard.pieces) protectedPieces.add(piece);
+    }
     const pieceHits = this.pieces.filter(
       (piece) =>
-        piece.strokeId !== this.strokeId &&
+        !protectedPieces.has(piece) &&
         segmentCircleHit(segment.x1, segment.y1, segment.x2, segment.y2, piece.x, piece.y, piece.boundR * 0.96),
     );
 
@@ -754,6 +771,7 @@ export class Game {
         if (!pieces) continue;
         this.fruits.splice(index, 1);
         this.addPieces(pieces);
+        this.addStrokeGuard(fruit.x, fruit.y, fruit.r * 1.06, pieces);
       }
     }
 
@@ -849,6 +867,7 @@ export class Game {
     if (index === -1) return;
     this.pieces.splice(index, 1);
     this.addPieces(nextPieces);
+    this.addStrokeGuard(piece.x, piece.y, Math.max(12, piece.boundR * 1.04), nextPieces);
 
     // 小块不重复计分，只给切碎反馈，避免反复切同一块刷分。
     this.effects.sliceBurst(
@@ -953,8 +972,17 @@ export class Game {
       centroid: [cx, cy],
       boundR: stats.boundR * source.r,
       cuts: [...source.cuts, constraint],
-      strokeId: this.strokeId,
     };
+  }
+
+  private addStrokeGuard(x: number, y: number, radius: number, pieces: PieceEntity[]): void {
+    this.strokeGuards.push({ x, y, r: Math.max(8, radius), pieces });
+  }
+
+  private updateStrokeGuards(x: number, y: number): void {
+    this.strokeGuards = this.strokeGuards.filter(
+      (guard) => Math.hypot(x - guard.x, y - guard.y) <= guard.r,
+    );
   }
 
   private addPieces(pieces: PieceEntity[]): void {
@@ -1394,10 +1422,9 @@ export class Game {
         y: piece.y,
         r: piece.boundR,
         cuts: piece.cuts.length,
-        strokeId: piece.strokeId,
         rot: piece.rot,
       })),
-      strokeId: this.strokeId,
+      guards: this.strokeGuards.length,
       stats: { ...this.stats },
       freeze: this.freezeTimer,
       double: this.doubleTimer,
@@ -1441,8 +1468,8 @@ export class Game {
 
   debugSlice(x1: number, y1: number, x2: number, y2: number): void {
     const angle = Math.atan2(y2 - y1, x2 - x1);
-    // 每次调试切片模拟一次新的按下-抬起，方便连续测试多刀。
-    this.strokeId += 1;
+    // 调试切片按新一刀处理，避免调试时还要模拟完整的 pointermove 轨迹。
+    this.strokeGuards = [];
     this.trySlice({ x1, y1, x2, y2, speed: 1400, angle });
   }
 
