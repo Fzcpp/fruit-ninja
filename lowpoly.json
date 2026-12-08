@@ -14,5 +14,6 @@
   "players": "1 人",
   "genre": "切水果",
   "repo": "https://github.com/Fzcpp/fruit-ninja",
-  "switch": true
+  "switch": true,
+  "typora": true
 }
