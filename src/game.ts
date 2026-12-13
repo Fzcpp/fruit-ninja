@@ -1314,9 +1314,30 @@ export class Game {
     this.blade.draw(ctx, now, this.bladeAccent());
     ctx.restore();
 
+    this.drawVignette(ctx, width, height);
     if (this.phase === 'ready') this.drawCountdown(ctx);
     if (this.goBanner > 0 && this.phase === 'playing') this.drawGoBanner(ctx);
     this.effects.drawFlash(ctx, width, height);
+  }
+
+  // 原 DOM .vignette 层烘焙进画布：DOM 层与 HUD 同静态段，段构建/变体切换要全屏重光栅化；
+  // 烘焙后 HUD 自成小段（顶部窄条），每帧多两笔全屏渐变填充，在 GPU 画布上可忽略。
+  private drawVignette(ctx: CanvasRenderingContext2D, width: number, height: number): void {
+    const r = Math.hypot(width / 2, height / 2);
+    const radial = ctx.createRadialGradient(width / 2, height * 0.46, r * 0.42, width / 2, height * 0.46, r);
+    radial.addColorStop(0, 'rgba(2,3,6,0)');
+    radial.addColorStop(0.42, 'rgba(2,3,6,0)');
+    radial.addColorStop(0.78, 'rgba(2,3,6,.34)');
+    radial.addColorStop(1, 'rgba(2,3,6,.72)');
+    ctx.fillStyle = radial;
+    ctx.fillRect(0, 0, width, height);
+    const linear = ctx.createLinearGradient(0, 0, 0, height);
+    linear.addColorStop(0, 'rgba(3,4,8,.22)');
+    linear.addColorStop(0.2, 'rgba(3,4,8,0)');
+    linear.addColorStop(0.82, 'rgba(3,4,8,0)');
+    linear.addColorStop(1, 'rgba(3,4,8,.34)');
+    ctx.fillStyle = linear;
+    ctx.fillRect(0, 0, width, height);
   }
 
   private drawEntities(ctx: CanvasRenderingContext2D, now: number): void {
