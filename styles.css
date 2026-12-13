@@ -82,27 +82,17 @@ kbd {
 }
 body.is-slicing #stage { cursor: none; }
 
-.vignette,
-.grain {
+.vignette {
   position: absolute;
   inset: 0;
   z-index: 2;
   pointer-events: none;
-}
-.vignette {
   background:
     radial-gradient(ellipse at 50% 46%, transparent 42%, rgba(2, 3, 6, .34) 78%, rgba(2, 3, 6, .72) 100%),
     linear-gradient(180deg, rgba(3, 4, 8, .22), transparent 20%, transparent 82%, rgba(3, 4, 8, .34));
 }
-.grain {
-  opacity: .045;
-  background-image:
-    radial-gradient(circle at 20% 30%, #fff 0 .5px, transparent .7px),
-    radial-gradient(circle at 70% 60%, #fff 0 .5px, transparent .7px),
-    radial-gradient(circle at 40% 80%, #fff 0 .5px, transparent .7px);
-  background-size: 3px 3px, 5px 5px, 7px 7px;
-  mix-blend-mode: soft-light;
-}
+/* 原 .grain 全屏噪点层已删：opacity .045 肉眼几乎不可见，但在小程序合成层里它与 HUD 同段，
+   每次静态段重建都要全屏光栅化三层微型径向渐变（实测整段构建 ~250ms 的主要部分）。 */
 
 /* ------------------------------------------------------------------ HUD */
 
