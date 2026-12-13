@@ -131,8 +131,8 @@ body.is-slicing #stage { cursor: none; }
   border-radius: 13px;
   background: linear-gradient(180deg, rgba(13, 18, 27, .86), rgba(7, 10, 16, .82));
   box-shadow: 0 12px 34px rgba(0, 0, 0, .22);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  /* 小程序合成层里 backdrop-filter 每帧对背景做多趟模糊（HUD 常驻全屏上层），
+     对局帧耗从 ~1ms 涨到几十~几百 ms；背景本身是 .86 不透明渐变，模糊不可见，去掉。 */
 }
 
 .hud-left { min-width: 196px; }
@@ -303,8 +303,7 @@ body.is-slicing #stage { cursor: none; }
   transform: translateX(-50%);
   animation: toast-in .22s ease both;
   pointer-events: none;
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  /* 无 backdrop-filter：小程序合成层按整帧快照+多趟模糊实现，显示期间每帧全帧重算；底色 .92 近不透明，模糊不可见。 */
 }
 .toast.is-bad { border-color: rgba(255, 90, 110, .5); color: #ff9aa6; }
 .toast.is-gold { border-color: rgba(255, 207, 92, .5); color: var(--gold); }
@@ -623,8 +622,7 @@ body.is-slicing #stage { cursor: none; }
   background:
     radial-gradient(ellipse at 50% 42%, rgba(255, 90, 110, .09), transparent 48%),
     rgba(3, 5, 9, .74);
-  -webkit-backdrop-filter: blur(5px);
-  backdrop-filter: blur(5px);
+  /* 无 backdrop-filter：全屏元素在小程序合成层里每帧整帧快照+模糊（实测 ~260ms/帧），底色已 .74 变暗，模糊不可见。 */
 }
 
 .panel {
